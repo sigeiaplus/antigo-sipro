@@ -473,6 +473,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/></svg>
       Usuários
     </button>
+    <button class="nav-item" onclick="navTo('perfis', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      Perfis
+    </button>
     <button class="nav-item" onclick="navTo('secretarios', this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
       Secretários
@@ -906,6 +910,7 @@
       <div class="section">
         <div class="section-header">
           <span class="section-title">Usuários do sistema</span>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Uma pessoa, vários perfis. Login por CPF no SIGEIA-AUTH; sem senha aqui.</div>
           <span class="section-count" id="count-usuarios">0 registros</span>
         </div>
         <div class="search-bar">
@@ -914,8 +919,32 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Ações</th></tr></thead>
+            <thead><tr><th>Nome</th><th>CPF (login)</th><th>Perfis</th><th>Ações</th></tr></thead>
             <tbody id="tb-usuarios"><tr class="loading-row"><td colspan="4">Carregando...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- PERFIS -->
+    <div class="page" id="page-perfis">
+      <div class="section">
+        <div class="section-header">
+          <div>
+            <span class="section-title">Perfis de acesso</span>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Perfil já configurado: nome, portal de acesso e nível. Depois é só marcar no usuário.</div>
+          </div>
+          <span class="section-count" id="count-perfis">0 registros</span>
+        </div>
+        <div class="search-bar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input class="search-input" placeholder="Buscar perfil..." oninput="filtrarPerfis(this.value)"/>
+        </div>
+        <div id="aviso-perfis" style="display:none;background:#FEF3C7;border-bottom:1px solid #FCD34D;padding:12px 20px;font-size:12px;color:#92400E;"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nome do perfil</th><th>Portal de acesso</th><th>Nível de acesso</th><th>Código</th><th>Ativo</th><th>Ações</th></tr></thead>
+            <tbody id="tb-perfis"><tr class="loading-row"><td colspan="6">Carregando...</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -1311,6 +1340,7 @@ const api = async (path, opts = {}) => {
 let currentPage = 'dashboard';
 let currentEditId = null;
 let escolas = [], professores = [], turmas = [], alunos = [], usuarios = [];
+let perfisCatalogo = [], vinculosPorUsuario = {}, perfisDisponiveis = false;
 
 // Verificar sessão
 const session = JSON.parse(sessionStorage.getItem('ded_user') || 'null');
@@ -1327,7 +1357,8 @@ const pageConfig = {
   dashboard:   { title: 'Dashboard',    sub: 'Visão geral do sistema',        btnLabel: null },
   escolas:     { title: 'Escolas',      sub: 'Gerenciar escolas cadastradas',  btnLabel: 'Nova escola' },
   professores: { title: 'Professores',  sub: 'Gerenciar professores',          btnLabel: 'Novo professor' },
-  usuarios:    { title: 'Usuários',     sub: 'Gerenciar usuários do sistema',  btnLabel: 'Novo usuário' },
+  usuarios:    { title: 'Usuários',     sub: 'Uma pessoa, vários perfis — login por CPF',  btnLabel: 'Novo usuário' },
+  perfis:      { title: 'Perfis',       sub: 'Nome, portal de acesso e nível de cada perfil', btnLabel: 'Novo perfil' },
   trimestres:   { title: 'Trimestres',    sub: 'Reabrir trimestres fechados',         btnLabel: null },
   aulas:        { title: 'Aulas',         sub: 'Todas as aulas registradas',           btnLabel: null },
   'professor-individual': { title: 'Professores Individuais', sub: 'Usuários com acesso individual de professor', btnLabel: 'Novo professor individual' },
@@ -1360,6 +1391,7 @@ async function carregarPagina(page) {
   else if (page === 'escolas') await carregarEscolas();
   else if (page === 'professores') await carregarProfessores();
   else if (page === 'usuarios') await carregarUsuarios();
+  else if (page === 'perfis') await carregarPerfis();
   else if (page === 'trimestres') await carregarTrimestres();
   else if (page === 'aulas') await iniciarPaginaAulas();
   else if (page === 'professor-individual') await carregarProfInd();
@@ -1641,23 +1673,61 @@ function renderAlunos() {}
 
 
 
+const PORTAL_NOME = { sirede: 'SIREDE', sided: 'SIDEGE', sialuno: 'SIALUNO', avaliacoes: 'SIGEIA Avaliações' };
+
+async function carregarCatalogoPerfis() {
+  try {
+    perfisCatalogo = await api('perfil?select=id,nome,codigo,portal,nivel_acesso,descricao,ativo&order=portal,nome') || [];
+    perfisDisponiveis = true;
+  } catch(e) {
+    // SQL ainda não rodado ou tabela fechada: a tela avisa, sem quebrar o resto.
+    perfisCatalogo = [];
+    perfisDisponiveis = false;
+  }
+  return perfisCatalogo;
+}
+
+async function carregarVinculos() {
+  vinculosPorUsuario = {};
+  if (!perfisDisponiveis) return vinculosPorUsuario;
+  try {
+    const rows = await api('perfil_usuario?select=id,user_id,perfil_id,escola_id,auth_uid,professor_id,aluno_id,ativo,perfil(nome,codigo,portal,nivel_acesso),escolas(nome)&ativo=eq.true') || [];
+    rows.forEach(r => {
+      (vinculosPorUsuario[r.user_id] = vinculosPorUsuario[r.user_id] || []).push(r);
+    });
+  } catch(e) { /* aviso fica na tela de Perfis/Usuários */ }
+  return vinculosPorUsuario;
+}
+
 async function carregarUsuarios() {
   const tb = document.getElementById('tb-usuarios');
   tb.innerHTML = '<tr class="loading-row"><td colspan="4">Carregando...</td></tr>';
   try {
-    usuarios = await api('users?select=*&order=login');
+    // Sem select=*: senha nunca vem pra tela.
+    usuarios = await api('users?select=id,nome,login,cpf,email,role,escola_id,ativo&order=nome') || [];
+    await carregarCatalogoPerfis();
+    await carregarVinculos();
     document.getElementById('count-usuarios').textContent = `${usuarios.length} registros`;
     renderUsuarios(usuarios);
   } catch(e) { tb.innerHTML = `<tr class="loading-row"><td colspan="4">Erro ao carregar</td></tr>`; }
+}
+
+function badgesPerfisUsuario(r) {
+  const vs = vinculosPorUsuario[r.id] || [];
+  if (vs.length) {
+    return vs.map(v => `<span class="badge" style="background:var(--purple-light);color:var(--purple);margin:1px 2px;" title="${escHtml(PORTAL_NOME[v.perfil?.portal] || v.perfil?.portal || '')} · ${escHtml(v.escolas?.nome || 'sem escola')}">${escHtml(v.perfil?.nome || 'Perfil')} · ${escHtml(PORTAL_NOME[v.perfil?.portal] || '')}${v.escolas?.nome ? ' · ' + escHtml(v.escolas.nome) : ''}</span>`).join('');
+  }
+  if (!perfisDisponiveis) return `<span class="badge ${escHtml(r.role || '')}">${escHtml(r.role || '—')}</span> <span style="font-size:11px;color:var(--text-muted);">(perfis aguardando SQL/acesso no servidor)</span>`;
+  return `<span class="badge ${escHtml(r.role || '')}">${escHtml(r.role || 'sem perfil')}</span>`;
 }
 
 function renderUsuarios(list) {
   const tb = document.getElementById('tb-usuarios');
   tb.innerHTML = list.length
     ? list.map(r => `<tr>
-        <td><strong>${r.nome || '—'}</strong></td>
-        <td><code style="font-size:12px;background:#F4F2FF;padding:2px 7px;border-radius:4px;">${r.login}</code></td>
-        <td><span class="badge ${r.role}">${r.role}</span></td>
+        <td><strong>${escHtml(r.nome || '—')}</strong>${r.email ? `<div style="font-size:11px;color:var(--text-muted);">${escHtml(r.email)}</div>` : ''}</td>
+        <td><code style="font-size:12px;background:#F4F2FF;padding:2px 7px;border-radius:4px;">${escHtml(r.cpf || r.login || '—')}</code></td>
+        <td>${badgesPerfisUsuario(r)}</td>
         <td><div class="action-btns">
           <button class="btn-action" onclick='editarUsuario(${JSON.stringify(r)})' title="Editar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -1669,6 +1739,65 @@ function renderUsuarios(list) {
       </tr>`).join('')
     : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:32px;">Nenhum usuário cadastrado</td></tr>';
 }
+
+// ── PERFIS ───────────────────────────────────────────────────
+async function carregarPerfis() {
+  const tb = document.getElementById('tb-perfis');
+  tb.innerHTML = '<tr class="loading-row"><td colspan="6">Carregando...</td></tr>';
+  await carregarCatalogoPerfis();
+  const aviso = document.getElementById('aviso-perfis');
+  if (!perfisDisponiveis) {
+    aviso.style.display = 'block';
+    aviso.textContent = 'Tabela de perfis ainda não acessível: rode o SQL de perfil/perfil_usuario e libere o acesso no servidor (Edge Function). A tabela nasce fechada, sem leitura direta pelo navegador.';
+    tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">Perfis aguardando o SQL</td></tr>';
+    document.getElementById('count-perfis').textContent = '0 registros';
+    return;
+  }
+  aviso.style.display = 'none';
+  document.getElementById('count-perfis').textContent = `${perfisCatalogo.length} registros`;
+  renderPerfis(perfisCatalogo);
+}
+
+function renderPerfis(list) {
+  const tb = document.getElementById('tb-perfis');
+  tb.innerHTML = list.length
+    ? list.map(r => `<tr>
+        <td><strong>${escHtml(r.nome)}</strong>${r.descricao ? `<div style="font-size:11px;color:var(--text-muted);">${escHtml(r.descricao)}</div>` : ''}</td>
+        <td><span class="badge" style="background:var(--purple-light);color:var(--purple);">${escHtml(PORTAL_NOME[r.portal] || r.portal)}</span></td>
+        <td>${escHtml(r.nivel_acesso)}</td>
+        <td><code style="font-size:12px;background:#F4F2FF;padding:2px 7px;border-radius:4px;">${escHtml(r.codigo)}</code></td>
+        <td>${r.ativo ? 'Sim' : 'Não'}</td>
+        <td><div class="action-btns">
+          <button class="btn-action" onclick='editarPerfil(${JSON.stringify(r)})' title="Editar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          </button>
+        </div></td>
+      </tr>`).join('')
+    : '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">Nenhum perfil cadastrado</td></tr>';
+}
+
+function filtrarPerfis(q) {
+  q = q.toLowerCase();
+  renderPerfis(perfisCatalogo.filter(r => JSON.stringify(r).toLowerCase().includes(q)));
+}
+
+function modalPerfil(data = {}) {
+  document.getElementById('modal-title').textContent = data.id ? 'Editar perfil' : 'Novo perfil';
+  const portalOpt = (v, label) => `<option value="${v}" ${data.portal===v?'selected':''}>${label}</option>`;
+  document.getElementById('modal-fields').innerHTML = `
+    <div class="field"><label>Nome do perfil</label><input id="f-perfil-nome" value="${escHtml(data.nome||'')}" placeholder="Ex: Secretaria"/></div>
+    <div class="field-row">
+      <div class="field"><label>Portal de acesso</label><select id="f-perfil-portal">${portalOpt('sirede','SIREDE')}${portalOpt('sided','SIDEGE')}${portalOpt('sialuno','SIALUNO')}${portalOpt('avaliacoes','SIGEIA Avaliações')}</select></div>
+      <div class="field"><label>Nível de acesso</label><input id="f-perfil-nivel" value="${escHtml(data.nivel_acesso||'')}" placeholder="Ex: secretaria (SIREDE) ou professor (SIDEGE)"/></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>Código</label><input id="f-perfil-codigo" value="${escHtml(data.codigo||'')}" placeholder="Ex: secretaria"/></div>
+      <div class="field"><label>Ativo</label><select id="f-perfil-ativo"><option value="true" ${data.ativo!==false?'selected':''}>Sim</option><option value="false" ${data.ativo===false?'selected':''}>Não</option></select></div>
+    </div>
+    <div class="field"><label>Descrição (opcional)</label><input id="f-perfil-descricao" value="${escHtml(data.descricao||'')}" placeholder="Pra que esse perfil serve"/></div>`;
+}
+
+function editarPerfil(r) { currentEditId = r.id; modalMode = 'perfis'; mostrarModal(); modalPerfil(r); }
 
 // FILTRAR
 function filtrar(tipo, q) {
@@ -1709,7 +1838,13 @@ async function mostrarModal() {
     modalTurma();
   }
   else if (modalMode === 'alunos') modalAluno();
-  else if (modalMode === 'usuarios') modalUsuario();
+  else if (modalMode === 'usuarios') {
+    if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
+    await carregarCatalogoPerfis();
+    await carregarVinculos();
+    modalUsuario();
+  }
+  else if (modalMode === 'perfis') modalPerfil();
   else if (modalMode === 'prof-individual') modalProfIndividual();
   else if (modalMode === 'secretarios') {
     if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
@@ -1809,13 +1944,29 @@ function modalAluno(data = {}) {
 
 function modalUsuario(data = {}) {
   document.getElementById('modal-title').textContent = data.id ? 'Editar usuário' : 'Novo usuário';
+  const vinculos = (data.id && vinculosPorUsuario[data.id]) || [];
+  const escolaOpts = (sel) => `<option value="">Sem escola (admin geral)</option>` +
+    escolas.map(e => `<option value="${e.id}" ${sel===e.id?'selected':''}>${escHtml(e.nome)}</option>`).join('');
+  const linhasPerfis = perfisDisponiveis && perfisCatalogo.length
+    ? perfisCatalogo.filter(pf => pf.ativo).map(pf => {
+        const v = vinculos.find(x => x.perfil_id === pf.id);
+        return `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <label style="display:flex;gap:8px;align-items:center;min-width:220px;cursor:pointer;">
+            <input type="checkbox" class="chk-perfil-usuario" value="${pf.id}" data-nivel="${escHtml(pf.nivel_acesso)}" ${v?'checked':''}/>
+            <span><strong>${escHtml(pf.nome)}</strong> <span style="color:var(--text-muted);font-size:11px;">${escHtml(PORTAL_NOME[pf.portal] || pf.portal)} · ${escHtml(pf.nivel_acesso)}</span></span>
+          </label>
+          <select class="sel-escola-perfil" data-perfil="${pf.id}" style="flex:1;min-width:200px;padding:8px 10px;background:#F8F6FF;border:1.5px solid var(--border);border-radius:8px;font-family:'Sora',sans-serif;font-size:12px;color:var(--text);outline:none;">${escolaOpts(v?.escola_id || data.escola_id || '')}</select>
+        </div>`;
+      }).join('')
+    : `<div style="background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:10px 14px;font-size:12px;color:#92400E;">Perfis ainda não acessíveis: rode o SQL de perfil/perfil_usuario e libere o acesso no servidor. Dá pra salvar nome e CPF agora e marcar os perfis depois.</div>`;
   document.getElementById('modal-fields').innerHTML = `
-    <div class="field"><label>Nome</label><input id="f-nome" value="${data.nome||''}" placeholder="Nome do usuário"/></div>
+    <div class="field"><label>Nome da pessoa</label><input id="f-nome" value="${escHtml(data.nome||'')}" placeholder="Nome completo"/></div>
     <div class="field-row">
-      <div class="field"><label>Login</label><input id="f-login" value="${data.login||''}" placeholder="login"/></div>
-      <div class="field"><label>Senha</label><input id="f-senha" type="password" placeholder="${data.id ? 'Deixe em branco' : 'Senha'}"/></div>
+      <div class="field"><label>CPF (login no SIGEIA-AUTH)</label><input id="f-cpf" inputmode="numeric" maxlength="14" value="${escHtml(data.cpf||'')}" placeholder="000.000.000-00"/></div>
+      <div class="field"><label>E-mail (opcional)</label><input id="f-email" type="email" value="${escHtml(data.email||'')}" placeholder="email@exemplo.com"/></div>
     </div>
-    <div class="field"><label>Perfil</label><select id="f-role"><option value="admin" ${data.role==='admin'?'selected':''}>Administrador</option><option value="professor" ${data.role==='professor'?'selected':''}>Professor</option></select></div>`;
+    <div class="field"><label>Perfis já configurados (pode marcar mais de um, com a escola de cada um)</label>${linhasPerfis}</div>
+    <div style="font-size:11px;color:var(--text-muted);">Sem senha aqui: a pessoa entra pelo SIGEIA-AUTH com CPF e a senha dela. O login deste painel administrativo continua separado.</div>`;
 }
 
 // EDITAR
@@ -1854,7 +2005,77 @@ async function salvar() {
 
   try {
     let body = {};
-    if (mode === 'prof-individual') {
+    if (mode === 'perfis') {
+      const nome = document.getElementById('f-perfil-nome')?.value?.trim();
+      const portal = document.getElementById('f-perfil-portal')?.value;
+      const nivel = document.getElementById('f-perfil-nivel')?.value?.trim();
+      let codigo = document.getElementById('f-perfil-codigo')?.value?.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+      if (!nome || !portal || !nivel) throw new Error('Preencha nome do perfil, portal de acesso e nível de acesso.');
+      if (!codigo) codigo = nivel.toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+      const payload = {
+        nome, portal, nivel_acesso: nivel, codigo,
+        descricao: document.getElementById('f-perfil-descricao')?.value?.trim() || null,
+        ativo: document.getElementById('f-perfil-ativo')?.value === 'true',
+      };
+      if (currentEditId) {
+        await api(`perfil?id=eq.${currentEditId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } else {
+        await api('perfil', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      fecharModalBtn();
+      await carregarPerfis();
+      btn.disabled = false;
+      return;
+    } else if (mode === 'usuarios') {
+      const nome = document.getElementById('f-nome')?.value?.trim();
+      const cpf = (document.getElementById('f-cpf')?.value || '').replace(/\D/g, '');
+      const email = document.getElementById('f-email')?.value?.trim() || null;
+      if (!nome) throw new Error('Preencha o nome da pessoa.');
+      if (cpf && cpf.length !== 11) throw new Error('CPF precisa ter 11 dígitos.');
+      const marcados = Array.from(document.querySelectorAll('.chk-perfil-usuario:checked')).map(chk => ({
+        perfil_id: chk.value,
+        nivel: chk.dataset.nivel,
+        escola_id: document.querySelector(`.sel-escola-perfil[data-perfil="${chk.value}"]`)?.value || null,
+      }));
+      // role antigo fica sincronizado com o primeiro perfil na transição;
+      // aposentar role é etapa separada. Login antigo = CPF.
+      const payload = { nome, cpf: cpf || null, email, login: cpf || undefined };
+      if (marcados.length) {
+        payload.role = marcados[0].nivel;
+        payload.escola_id = marcados[0].escola_id;
+      }
+      let userId = currentEditId;
+      if (currentEditId) {
+        await api(`users?id=eq.${currentEditId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } else {
+        if (!cpf) throw new Error('Informe o CPF: ele é o login no SIGEIA-AUTH.');
+        const criado = await api('users', { method: 'POST', body: JSON.stringify(payload) });
+        userId = Array.isArray(criado) ? criado[0]?.id : criado?.id;
+        if (!userId) throw new Error('Usuário criado sem retorno de ID; confira a lista antes de tentar de novo.');
+      }
+      if (perfisDisponiveis) {
+        // Preserva auth_uid/professor/aluno dos vínculos que continuam.
+        const anteriores = vinculosPorUsuario[userId] || [];
+        await api(`perfil_usuario?user_id=eq.${userId}`, { method: 'DELETE' });
+        if (marcados.length) {
+          const rows = marcados.map(m => {
+            const ant = anteriores.find(v => v.perfil_id === m.perfil_id && (v.escola_id || null) === m.escola_id);
+            return {
+              user_id: userId, perfil_id: m.perfil_id, escola_id: m.escola_id, ativo: true,
+              auth_uid: ant?.auth_uid || null,
+              professor_id: ant?.professor_id || null,
+              aluno_id: ant?.aluno_id || null,
+              criado_por: session?.login || 'admin-antigo-sipro',
+            };
+          });
+          await api('perfil_usuario', { method: 'POST', body: JSON.stringify(rows) });
+        }
+      }
+      fecharModalBtn();
+      await carregarUsuarios();
+      btn.disabled = false;
+      return;
+    } else if (mode === 'prof-individual') {
       const nome     = document.getElementById('f-pi-nome')?.value?.trim();
       const login    = document.getElementById('f-pi-login')?.value?.trim();
       const senha    = document.getElementById('f-pi-senha')?.value;
@@ -2005,11 +2226,6 @@ async function salvar() {
       if (!escola_id) throw new Error('Selecione a escola vinculada.');
       body = { nome, login, role: perfil, escola_id };
       if (senha) body.senha = senha;
-    } else if (mode === 'usuarios') {
-      body = { nome: document.getElementById('f-nome').value.trim(), login: document.getElementById('f-login').value.trim(), role: document.getElementById('f-role').value };
-      const senha = document.getElementById('f-senha').value;
-      if (senha) body.senha = senha;
-      if (!body.login) throw new Error('Login é obrigatório.');
     }
 
     if (currentEditId) {

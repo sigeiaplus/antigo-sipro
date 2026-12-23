@@ -230,6 +230,12 @@
     .field textarea { resize: vertical; min-height: 80px; }
 
     .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .perfil-linha { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .perfil-linha .perfil-check { display: flex; gap: 8px; align-items: center; cursor: pointer; margin: 0; text-transform: none; letter-spacing: normal; min-width: 0; }
+    .perfil-linha .perfil-check input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 18px; padding: 0; accent-color: var(--purple); }
+    .perfil-linha .perfil-nome { min-width: 0; overflow-wrap: anywhere; }
+    .perfil-linha select.sel-escola-perfil { width: 100%; min-width: 0; padding: 8px 10px; background: #F8F6FF; border: 1.5px solid var(--border); border-radius: 8px; font-family: 'Sora', sans-serif; font-size: 12px; color: var(--text); outline: none; }
+    @media (max-width: 560px) { .perfil-linha { grid-template-columns: 1fr; gap: 6px; } }
 
     .modal-footer { padding: 0 24px 24px; display: flex; gap: 10px; justify-content: flex-end; }
     .btn-cancel { padding: 10px 18px; border-radius: 8px; border: 1px solid var(--border); background: none; font-family: 'Sora', sans-serif; font-size: 13px; color: var(--text-muted); cursor: pointer; transition: all 0.15s; }
@@ -1830,7 +1836,7 @@ function modalPerfil(data = {}) {
     <div class="field"><label>Descrição (opcional)</label><input id="f-perfil-descricao" value="${escHtml(data.descricao||'')}" placeholder="Pra que esse perfil serve"/></div>`;
 }
 
-function editarPerfil(r) { currentEditId = r.id; modalMode = 'perfis'; mostrarModal(); modalPerfil(r); }
+function editarPerfil(r) { currentEditId = r.id; modalMode = 'perfis'; mostrarModal(r); }
 
 // FILTRAR
 function filtrar(tipo, q) {
@@ -1859,34 +1865,32 @@ function abrirModalAdd() {
   mostrarModal();
 }
 
-async function mostrarModal() {
+let modalSeq = 0;
+async function mostrarModal(data = {}) {
+  const seq = ++modalSeq;
+  const mode = modalMode;
   document.getElementById('modal-alert').style.display = 'none';
   document.getElementById('modal-overlay').classList.add('open');
-  if (modalMode === 'professores') {
+  document.getElementById('modal-title').textContent = 'Carregando...';
+  document.getElementById('modal-fields').innerHTML = '<div style="padding:12px 0;color:var(--text-muted);font-size:13px;">Carregando...</div>';
+  // Carrega primeiro, preenche uma vez só com os dados: nunca sobrescreve
+  // formulário já preenchido com modal vazio.
+  if (mode === 'professores' || mode === 'turmas' || mode === 'usuarios' || mode === 'secretarios' || mode === 'diretores') {
     if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
-    modalProfessor();
   }
-  else if (modalMode === 'turmas') {
-    if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
-    modalTurma();
-  }
-  else if (modalMode === 'alunos') modalAluno();
-  else if (modalMode === 'usuarios') {
-    if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
+  if (mode === 'usuarios') {
     await carregarCatalogoPerfis();
     await carregarVinculos();
-    modalUsuario();
   }
-  else if (modalMode === 'perfis') modalPerfil();
-  else if (modalMode === 'prof-individual') modalProfIndividual();
-  else if (modalMode === 'secretarios') {
-    if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
-    modalSecretario();
-  }
-  else if (modalMode === 'diretores') {
-    if (!escolas.length) escolas = await api('escolas?select=id,nome&order=nome') || [];
-    modalDiretor();
-  }
+  if (seq !== modalSeq) return; // outro modal abriu/fechou no meio
+  if (mode === 'professores') modalProfessor(data);
+  else if (mode === 'turmas') modalTurma(data);
+  else if (mode === 'alunos') modalAluno(data);
+  else if (mode === 'usuarios') modalUsuario(data);
+  else if (mode === 'perfis') modalPerfil(data);
+  else if (mode === 'prof-individual') modalProfIndividual(data);
+  else if (mode === 'secretarios') modalSecretario(data);
+  else if (mode === 'diretores') modalDiretor(data);
 }
 
 function modalEscola(data = {}) {
@@ -1983,12 +1987,12 @@ function modalUsuario(data = {}) {
   const linhasPerfis = perfisDisponiveis && perfisCatalogo.length
     ? perfisCatalogo.filter(pf => pf.ativo).map(pf => {
         const v = vinculos.find(x => x.perfil_id === pf.id);
-        return `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
-          <label style="display:flex;gap:8px;align-items:center;min-width:220px;cursor:pointer;">
+        return `<div class="perfil-linha">
+          <label class="perfil-check">
             <input type="checkbox" class="chk-perfil-usuario" value="${pf.id}" data-nivel="${escHtml(pf.nivel_acesso)}" ${v?'checked':''}/>
-            <span><strong>${escHtml(pf.nome)}</strong> <span style="color:var(--text-muted);font-size:11px;">${escHtml(PORTAL_NOME[pf.portal] || pf.portal)} · ${escHtml(pf.nivel_acesso)}</span></span>
+            <span class="perfil-nome"><strong>${escHtml(pf.nome)}</strong> <span style="color:var(--text-muted);font-size:11px;">${escHtml(PORTAL_NOME[pf.portal] || pf.portal)} · ${escHtml(pf.nivel_acesso)}</span></span>
           </label>
-          <select class="sel-escola-perfil" data-perfil="${pf.id}" style="flex:1;min-width:200px;padding:8px 10px;background:#F8F6FF;border:1.5px solid var(--border);border-radius:8px;font-family:'Sora',sans-serif;font-size:12px;color:var(--text);outline:none;">${escolaOpts(v?.escola_id || data.escola_id || '')}</select>
+          <select class="sel-escola-perfil" data-perfil="${pf.id}">${escolaOpts(v?.escola_id || data.escola_id || '')}</select>
         </div>`;
       }).join('')
     : `<div style="background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:10px 14px;font-size:12px;color:#92400E;">Perfis ainda não acessíveis: saia e entre de novo no painel para renovar a sessão de administrador.</div>`;
@@ -2004,10 +2008,10 @@ function modalUsuario(data = {}) {
 
 // EDITAR
 function editarEscola(r) { abrirWizardEscola(r); }
-function editarProfessor(r) { currentEditId = r.id; modalMode = 'professores'; mostrarModal(); modalProfessor(r); }
-function editarTurma(r) { currentEditId = r.id; modalMode = 'turmas'; mostrarModal(); modalTurma(r); }
-function editarAluno(r) { currentEditId = r.id; modalMode = 'alunos'; mostrarModal(); modalAluno(r); }
-function editarUsuario(r) { currentEditId = r.id; modalMode = 'usuarios'; mostrarModal(); modalUsuario(r); }
+function editarProfessor(r) { currentEditId = r.id; modalMode = 'professores'; mostrarModal(r); }
+function editarTurma(r) { currentEditId = r.id; modalMode = 'turmas'; mostrarModal(r); }
+function editarAluno(r) { currentEditId = r.id; modalMode = 'alunos'; mostrarModal(r); }
+function editarUsuario(r) { currentEditId = r.id; modalMode = 'usuarios'; mostrarModal(r); }
 
 // SALVAR
 function modalProfIndividual(data = {}) {
@@ -2061,10 +2065,13 @@ async function salvar() {
       const email = document.getElementById('f-email')?.value?.trim() || null;
       if (!nome) throw new Error('Preencha o nome da pessoa.');
       if (cpf && cpf.length !== 11) throw new Error('CPF precisa ter 11 dígitos.');
+      if (!document.querySelectorAll('.chk-perfil-usuario').length) throw new Error('Perfis não carregaram. Feche, abra de novo e só então salve.');
       const marcados = Array.from(document.querySelectorAll('.chk-perfil-usuario:checked')).map(chk => ({
         perfil_id: chk.value,
         escola_id: document.querySelector(`.sel-escola-perfil[data-perfil="${chk.value}"]`)?.value || null,
       }));
+      const vinculosAtuais = (currentEditId && vinculosPorUsuario[currentEditId]) || [];
+      if (vinculosAtuais.length && !marcados.length && !confirm('Nenhum perfil marcado: salvar assim remove todos os perfis dessa pessoa. Continuar?')) throw new Error('Salvamento cancelado: perfis mantidos.');
       if (!currentEditId && !cpf) throw new Error('Informe o CPF: ele é o login no SIGEIA-AUTH.');
       // Gravação no servidor: pessoa + perfis marcados, sem senha aqui.
       await adminApi({ acao: 'salvar_usuario', id: currentEditId || undefined,

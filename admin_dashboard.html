@@ -1336,6 +1336,38 @@ const api = async (path, opts = {}) => {
   return res.json();
 };
 
+// Perfis/usuários: tabelas fechadas, acesso só no servidor (Edge Function
+// admin-perfis), com o token de admin obtido no login deste painel.
+const adminApi = async (body) => {
+  const token = sessionStorage.getItem('ded_admin_token') || '';
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/admin-perfis`, {
+    method: 'POST',
+    headers: {
+      'apikey': SUPABASE_KEY,
+      'Authorization': `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      'x-admin-token': token,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.erro || 'Erro ao acessar perfis no servidor');
+  return data;
+};
+let dadosPerfisServidor = null;
+async function carregarDadosPerfisServidor() {
+  dadosPerfisServidor = await adminApi({ acao: 'listar' });
+  perfisCatalogo = dadosPerfisServidor.perfis || [];
+  usuarios = dadosPerfisServidor.usuarios || [];
+  if ((dadosPerfisServidor.escolas || []).length) escolas = dadosPerfisServidor.escolas;
+  vinculosPorUsuario = {};
+  (dadosPerfisServidor.vinculos || []).forEach(r => {
+    (vinculosPorUsuario[r.user_id] = vinculosPorUsuario[r.user_id] || []).push(r);
+  });
+  perfisDisponiveis = true;
+  return dadosPerfisServidor;
+}
+
 // Estado
 let currentPage = 'dashboard';
 let currentEditId = null;
@@ -1677,25 +1709,18 @@ const PORTAL_NOME = { sirede: 'SIREDE', sided: 'SIDEGE', sialuno: 'SIALUNO', ava
 
 async function carregarCatalogoPerfis() {
   try {
-    perfisCatalogo = await api('perfil?select=id,nome,codigo,portal,nivel_acesso,descricao,ativo&order=portal,nome') || [];
-    perfisDisponiveis = true;
+    await carregarDadosPerfisServidor();
   } catch(e) {
-    // SQL ainda não rodado ou tabela fechada: a tela avisa, sem quebrar o resto.
+    // Sem token de admin válido: a tela avisa pra entrar de novo no painel.
     perfisCatalogo = [];
     perfisDisponiveis = false;
+    window.__erroPerfisServidor = e.message;
   }
   return perfisCatalogo;
 }
 
 async function carregarVinculos() {
-  vinculosPorUsuario = {};
-  if (!perfisDisponiveis) return vinculosPorUsuario;
-  try {
-    const rows = await api('perfil_usuario?select=id,user_id,perfil_id,escola_id,auth_uid,professor_id,aluno_id,ativo,perfil(nome,codigo,portal,nivel_acesso),escolas(nome)&ativo=eq.true') || [];
-    rows.forEach(r => {
-      (vinculosPorUsuario[r.user_id] = vinculosPorUsuario[r.user_id] || []).push(r);
-    });
-  } catch(e) { /* aviso fica na tela de Perfis/Usuários */ }
+  // Vínculos já vêm junto na leitura do servidor.
   return vinculosPorUsuario;
 }
 
@@ -1703,13 +1728,13 @@ async function carregarUsuarios() {
   const tb = document.getElementById('tb-usuarios');
   tb.innerHTML = '<tr class="loading-row"><td colspan="4">Carregando...</td></tr>';
   try {
-    // Sem select=*: senha nunca vem pra tela.
-    usuarios = await api('users?select=id,nome,login,cpf,email,role,escola_id,ativo&order=nome') || [];
+    // Leitura no servidor: senha nunca vem pra tela.
     await carregarCatalogoPerfis();
+    if (!perfisDisponiveis) throw new Error(window.__erroPerfisServidor || 'sem acesso');
     await carregarVinculos();
     document.getElementById('count-usuarios').textContent = `${usuarios.length} registros`;
     renderUsuarios(usuarios);
-  } catch(e) { tb.innerHTML = `<tr class="loading-row"><td colspan="4">Erro ao carregar</td></tr>`; }
+  } catch(e) { tb.innerHTML = `<tr class="loading-row"><td colspan="4">${escHtml(e.message || 'Erro ao carregar')}</td></tr>`; }
 }
 
 function badgesPerfisUsuario(r) {
@@ -1717,7 +1742,7 @@ function badgesPerfisUsuario(r) {
   if (vs.length) {
     return vs.map(v => `<span class="badge" style="background:var(--purple-light);color:var(--purple);margin:1px 2px;" title="${escHtml(PORTAL_NOME[v.perfil?.portal] || v.perfil?.portal || '')} · ${escHtml(v.escolas?.nome || 'sem escola')}">${escHtml(v.perfil?.nome || 'Perfil')} · ${escHtml(PORTAL_NOME[v.perfil?.portal] || '')}${v.escolas?.nome ? ' · ' + escHtml(v.escolas.nome) : ''}</span>`).join('');
   }
-  if (!perfisDisponiveis) return `<span class="badge ${escHtml(r.role || '')}">${escHtml(r.role || '—')}</span> <span style="font-size:11px;color:var(--text-muted);">(perfis aguardando SQL/acesso no servidor)</span>`;
+  if (!perfisDisponiveis) return `<span class="badge ${escHtml(r.role || '')}">${escHtml(r.role || '—')}</span> <span style="font-size:11px;color:var(--text-muted);">(perfis aguardando sessão de administrador)</span>`;
   return `<span class="badge ${escHtml(r.role || '')}">${escHtml(r.role || 'sem perfil')}</span>`;
 }
 
@@ -1732,7 +1757,7 @@ function renderUsuarios(list) {
           <button class="btn-action" onclick='editarUsuario(${JSON.stringify(r)})' title="Editar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           </button>
-          <button class="btn-action danger" onclick="excluir('users','${r.id}')" title="Excluir">
+          <button class="btn-action danger" onclick="excluirUsuarioServidor('${r.id}')" title="Excluir">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
           </button>
         </div></td>
@@ -1748,14 +1773,22 @@ async function carregarPerfis() {
   const aviso = document.getElementById('aviso-perfis');
   if (!perfisDisponiveis) {
     aviso.style.display = 'block';
-    aviso.textContent = 'Tabela de perfis ainda não acessível: rode o SQL de perfil/perfil_usuario e libere o acesso no servidor (Edge Function). A tabela nasce fechada, sem leitura direta pelo navegador.';
-    tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">Perfis aguardando o SQL</td></tr>';
+    aviso.textContent = window.__erroPerfisServidor || 'Sessão de administrador inválida. Saia e entre de novo no painel.';
+    tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">Perfis aguardando sessão de administrador</td></tr>';
     document.getElementById('count-perfis').textContent = '0 registros';
     return;
   }
   aviso.style.display = 'none';
   document.getElementById('count-perfis').textContent = `${perfisCatalogo.length} registros`;
   renderPerfis(perfisCatalogo);
+}
+
+async function excluirUsuarioServidor(id) {
+  if (!confirm('Confirmar exclusão?')) return;
+  try {
+    await adminApi({ acao: 'excluir_usuario', id });
+    await carregarUsuarios();
+  } catch(e) { showToast(e.message || 'Não foi possível excluir', 'danger'); }
 }
 
 function renderPerfis(list) {
@@ -1958,7 +1991,7 @@ function modalUsuario(data = {}) {
           <select class="sel-escola-perfil" data-perfil="${pf.id}" style="flex:1;min-width:200px;padding:8px 10px;background:#F8F6FF;border:1.5px solid var(--border);border-radius:8px;font-family:'Sora',sans-serif;font-size:12px;color:var(--text);outline:none;">${escolaOpts(v?.escola_id || data.escola_id || '')}</select>
         </div>`;
       }).join('')
-    : `<div style="background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:10px 14px;font-size:12px;color:#92400E;">Perfis ainda não acessíveis: rode o SQL de perfil/perfil_usuario e libere o acesso no servidor. Dá pra salvar nome e CPF agora e marcar os perfis depois.</div>`;
+    : `<div style="background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:10px 14px;font-size:12px;color:#92400E;">Perfis ainda não acessíveis: saia e entre de novo no painel para renovar a sessão de administrador.</div>`;
   document.getElementById('modal-fields').innerHTML = `
     <div class="field"><label>Nome da pessoa</label><input id="f-nome" value="${escHtml(data.nome||'')}" placeholder="Nome completo"/></div>
     <div class="field-row">
@@ -2017,11 +2050,7 @@ async function salvar() {
         descricao: document.getElementById('f-perfil-descricao')?.value?.trim() || null,
         ativo: document.getElementById('f-perfil-ativo')?.value === 'true',
       };
-      if (currentEditId) {
-        await api(`perfil?id=eq.${currentEditId}`, { method: 'PATCH', body: JSON.stringify(payload) });
-      } else {
-        await api('perfil', { method: 'POST', body: JSON.stringify(payload) });
-      }
+      await adminApi({ acao: 'salvar_perfil', id: currentEditId || undefined, ...payload });
       fecharModalBtn();
       await carregarPerfis();
       btn.disabled = false;
@@ -2034,43 +2063,12 @@ async function salvar() {
       if (cpf && cpf.length !== 11) throw new Error('CPF precisa ter 11 dígitos.');
       const marcados = Array.from(document.querySelectorAll('.chk-perfil-usuario:checked')).map(chk => ({
         perfil_id: chk.value,
-        nivel: chk.dataset.nivel,
         escola_id: document.querySelector(`.sel-escola-perfil[data-perfil="${chk.value}"]`)?.value || null,
       }));
-      // role antigo fica sincronizado com o primeiro perfil na transição;
-      // aposentar role é etapa separada. Login antigo = CPF.
-      const payload = { nome, cpf: cpf || null, email, login: cpf || undefined };
-      if (marcados.length) {
-        payload.role = marcados[0].nivel;
-        payload.escola_id = marcados[0].escola_id;
-      }
-      let userId = currentEditId;
-      if (currentEditId) {
-        await api(`users?id=eq.${currentEditId}`, { method: 'PATCH', body: JSON.stringify(payload) });
-      } else {
-        if (!cpf) throw new Error('Informe o CPF: ele é o login no SIGEIA-AUTH.');
-        const criado = await api('users', { method: 'POST', body: JSON.stringify(payload) });
-        userId = Array.isArray(criado) ? criado[0]?.id : criado?.id;
-        if (!userId) throw new Error('Usuário criado sem retorno de ID; confira a lista antes de tentar de novo.');
-      }
-      if (perfisDisponiveis) {
-        // Preserva auth_uid/professor/aluno dos vínculos que continuam.
-        const anteriores = vinculosPorUsuario[userId] || [];
-        await api(`perfil_usuario?user_id=eq.${userId}`, { method: 'DELETE' });
-        if (marcados.length) {
-          const rows = marcados.map(m => {
-            const ant = anteriores.find(v => v.perfil_id === m.perfil_id && (v.escola_id || null) === m.escola_id);
-            return {
-              user_id: userId, perfil_id: m.perfil_id, escola_id: m.escola_id, ativo: true,
-              auth_uid: ant?.auth_uid || null,
-              professor_id: ant?.professor_id || null,
-              aluno_id: ant?.aluno_id || null,
-              criado_por: session?.login || 'admin-antigo-sipro',
-            };
-          });
-          await api('perfil_usuario', { method: 'POST', body: JSON.stringify(rows) });
-        }
-      }
+      if (!currentEditId && !cpf) throw new Error('Informe o CPF: ele é o login no SIGEIA-AUTH.');
+      // Gravação no servidor: pessoa + perfis marcados, sem senha aqui.
+      await adminApi({ acao: 'salvar_usuario', id: currentEditId || undefined,
+        nome, cpf: cpf || null, email, vinculos: marcados });
       fecharModalBtn();
       await carregarUsuarios();
       btn.disabled = false;
